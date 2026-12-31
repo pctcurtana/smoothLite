@@ -889,7 +889,7 @@ fn pill(l: &mut List) {
     let rests = at_rest();
     let widest = rests.iter().map(|r| l.ui.p.measure(r.1, 13.0, 600)).fold(0.0, f32::max);
     let label = rests.iter().find(|r| r.0 == cfg.pill.at_rest).map_or("", |r| r.1);
-    let about = if cfg.pill.at_rest == AtRest::Nothing { tr("It comes back for music and notifications") } else { tr("What it shows while nothing is going on") };
+    let about = tr("What it shows while nothing is going on");
     l.select(tr("The pill at rest"), about, label, widest, Menu::AtRest);
     match cfg.pill.at_rest {
         AtRest::Words => l.field(tr("Your own words"), tr("Without any, it greets you"), Field::Words, &super::bar::greeting(st)),
@@ -1330,7 +1330,7 @@ fn privacy(l: &mut List) {
         picks!(cfg.feeds.remember, feeds.remember; "50" => 50, "150" => 150, "500" => 500),
     );
     l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
-    l.button(tr("Settings in a file"), tr("For another PC or to be safe."), tr("Save…"), Act::KeepSettings);
+    l.button(tr("Settings in a file"), "", tr("Save…"), Act::KeepSettings);
     l.button(tr("Settings from a file"), tr("Takes the place of what is set now"), tr("Load…"), Act::LoadSettings);
 }
 
