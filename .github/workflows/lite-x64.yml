@@ -1,0 +1,99 @@
+name: SmoothLite x64 verified build
+on:
+  push:
+    branches: [lite-review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-11-arm
+    timeout-minutes: 35
+    env:
+      SOURCE_REV: ${{ github.sha }}
+      TARGET_TRIPLE: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_REV }}
+          persist-credentials: false
+      - name: Verify source and check Microsoft Defender
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:SOURCE_REV) { throw 'Unexpected source revision' }
+          $status = Get-MpComputerStatus
+          if (!$status.AntivirusEnabled) { throw 'Defender unavailable' }
+          Get-MpComputerStatus | Format-List AntivirusEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, RealTimeProtectionEnabled
+      - name: Prepare the x64 MSVC target
+        run: rustup target add $env:TARGET_TRIPLE
+      - name: Compile the locked Rust release for x64
+        run: cargo build --release --locked -p smooth-shell --target $env:TARGET_TRIPLE
+      - name: Refresh Defender signatures and allow for service restarts
+        shell: pwsh
+        run: |
+          foreach ($source in 'MMPC', 'MicrosoftUpdateServer', 'MMPC') {
+            try {
+              $s = Get-MpComputerStatus -ErrorAction Stop
+              if ($s.AntivirusEnabled -and $s.AntivirusSignatureAge -le 1) { break }
+              Update-MpSignature -UpdateSource $source -ErrorAction Stop
+            } catch {
+              Write-Warning $_.Exception.Message
+            }
+            Start-Sleep -Seconds 15
+          }
+          Get-MpComputerStatus | Format-List AntivirusEnabled, AntivirusSignatureAge, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, RealTimeProtectionEnabled
+      - name: Check architecture and scan the exact output with Microsoft Defender
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $file = (Resolve-Path "target\$env:TARGET_TRIPLE\release\smooth.exe").Path
+          $bytes = [IO.File]::ReadAllBytes($file)
+          $offset = [BitConverter]::ToInt32($bytes, 60)
+          if ([BitConverter]::ToUInt16($bytes, $offset+4) -ne 0x8664) { throw 'Expected x64 PE' }
+          $before = (Get-FileHash $file -Algorithm SHA256).Hash
+          $status = Get-MpComputerStatus
+          if (!$status.AntivirusEnabled -or $status.AntivirusSignatureAge -gt 2) { throw 'Defender unavailable or outdated' }
+          $scanner = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          $cmd = if ($scanner) { $scanner.FullName } else { "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
+          # A skipped path can return success. Require positive scan evidence outside the build workspace.
+          # The hosted image may exclude the entire system volume. Restore coverage on this disposable runner.
+          $systemDrive = $env:SystemDrive.TrimEnd('\')
+          foreach ($entry in (Get-MpPreference).ExclusionPath) {
+            if ($entry -and $entry.TrimEnd('\') -eq $systemDrive) {
+              Remove-MpPreference -ExclusionPath $entry -ErrorAction Stop
+              Write-Output 'Removed the hosted image system drive exclusion'
+            }
+          }
+          Start-Sleep -Seconds 4
+          $scratch = New-Item -ItemType Directory -Path (Join-Path $env:USERPROFILE ("Downloads\Verification-" + [guid]::NewGuid())) -Force
+          $sample = Join-Path $scratch.FullName 'smooth.exe'
+          Copy-Item -LiteralPath $file -Destination $sample
+          if ((Get-FileHash $sample -Algorithm SHA256).Hash -ne $before) { throw 'Scan input changed' }
+          $report = & $cmd -Scan -ScanType 3 -File $sample
+          $report | Write-Output
+          if ($LASTEXITCODE -ne 0) { throw 'Defender scan did not pass' }
+          if (($report -match 'skipped') -or !($report -match 'found no threats')) { throw 'No explicit clean scan result' }
+          if ((Get-FileHash $sample -Algorithm SHA256).Hash -ne $before) { throw 'Scanned copy changed' }
+          $found = Get-MpThreatDetection | Where-Object { $_.Resources -match 'smooth\.exe' }
+          if ($found -or !(Test-Path $file)) { throw 'Defender detected or removed the file' }
+          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $before) { throw 'File changed during scan' }
+          $dir = Split-Path $file
+          "$before  smooth.exe" | Set-Content (Join-Path $dir 'SHA256SUMS.txt') -Encoding ascii
+          "Source: $env:SOURCE_REV | Windows x64 | SHA256: $before | Microsoft Defender: $($status.AntivirusSignatureVersion)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY
+      - name: Render the status area with the three options enabled
+        shell: pwsh
+        run: |
+          $dir = "target\$env:TARGET_TRIPLE\release"
+          & "$dir\smooth.exe" --render island-status "$dir\preview.png" vi 'set=status.date="dmy"' set=status.two_lines=true set=status.restart_button=true set=status.shutdown_button=true scale=2 | Out-Host
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path "$dir\preview.png")) { throw "Could not render the status area" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmoothLite-0.7.1-taskbar-x64
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            target/x86_64-pc-windows-msvc/release/smooth.exe
+            target/x86_64-pc-windows-msvc/release/SHA256SUMS.txt
+            target/x86_64-pc-windows-msvc/release/preview.png

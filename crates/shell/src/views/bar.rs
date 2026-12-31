@@ -707,8 +707,20 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     }
                 });
             }
-            // All of a date in numbers is too long for an upright bar.
-            let date = st.bar_date(if f.down && st.cfg.status.date != DateShows::Off { DateShows::Day } else { st.cfg.status.date });
+            // Keep these separate from the shared sound/network/battery click target.
+            let status = &st.cfg.status;
+            for (enabled, glyph, label, menu) in [
+                (status.restart_button, g::RESTART, tr("Restart"), Menu::ConfirmRestart),
+                (status.shutdown_button, g::POWER, tr("Shut down"), Menu::ConfirmShutdown),
+            ] {
+                if enabled {
+                    chunk(f, label, String::new(), Some(label.into()), Act::Open(What::Menu(menu)), &mut |f| f.icon(glyph, 15.0, c.text));
+                }
+            }
+            let date = st.bar_date(match status.date {
+                DateShows::Windows | DateShows::Full if f.down => DateShows::Day,
+                other => other,
+            });
             // With everything hidden there would be no island left to click on.
             let clock = st.cfg.status.shows(Symbol::Clock) || date.is_empty() && f.x == 6.0;
             if !clock && date.is_empty() {
@@ -720,7 +732,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             chunk(f, tr(name), format!("{long}{}{}", comma(), st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&long)), Act::Toggle(opens), &mut |f| {
                 let (time, like) = (st.bar_clock(st.now), st.bar_clock(20 * 3600));
                 if f.down {
-                    return lines(f, if clock { &time } else { "" }, &date);
+                    let time = if clock { &time[..] } else { "" };
+                    if status.date == DateShows::Dmy {
+                        if let Some((dm, year)) = date.rsplit_once('/') {
+                            lines(f, time, dm);
+                            return f.text(year, 11.0, 400, c.dim);
+                        }
+                    }
+                    return lines(f, time, &date);
                 }
                 if !clock {
                     return f.text(&date, 13.0, 400, c.dim);
@@ -1875,6 +1894,65 @@ mod tests {
                 let (icon, dot) = (edge.seat(on, icon), edge.seat(on, dot));
                 assert!(dot.off > 0.0 && dot.far() <= icon.off + 0.01, "{edge:?} {size}: {dot:?} {icon:?}");
                 assert!(icon.off + big > icon.far(), "it grows away from the edge");
+            }
+        }
+    }
+
+    #[test]
+    fn day_first_is_fixed_width_and_independent_of_windows() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        for (date, expected) in [(Date::new(2026, 1, 5), "05/01/2026"), (Date::new(2028, 2, 29), "29/02/2028"), (Date::new(2026, 12, 31), "31/12/2026")] {
+            st.now = date.at(0);
+            assert_eq!(st.bar_date(DateShows::Dmy), expected);
+            assert_eq!(crate::views::settings::date_name(&st, DateShows::Dmy), "dd/mm/yyyy");
+        }
+    }
+
+    #[test]
+    fn status_power_buttons_are_separate_and_only_open_confirmations() {
+        use super::*;
+        let mut st = crate::ui::tests::state();
+        let easel = crate::ui::tests::Easel::new();
+        let ctx = crate::ui::tests::screen(1080.0);
+        let fonts = smooth_compose::Gfx::fonts().unwrap();
+        st.cfg.status.date = DateShows::Dmy;
+        st.cfg.status.two_lines = true;
+        for edge in [Edge::Bottom, Edge::Left] {
+            st.cfg.bar.edge = edge;
+            for plugged in [false, true] {
+                st.battery = plugged.then_some(smooth_platform::power::Battery { percent: 98, charging: true, plugged, saver: false, minutes: None });
+                for (restart, shutdown) in [(false, false), (true, false), (false, true), (true, true)] {
+                    st.cfg.status.restart_button = restart;
+                    st.cfg.status.shutdown_button = shutdown;
+                    let dim = size(&st, &fonts, ctx, Island::Status);
+                    let out = easel.draw(&st, ctx, dim, |ui| draw(ui, Island::Status));
+                    let mut order = vec![];
+                    let mut end = 0.0;
+                    for s in &out.spots {
+                        let name = match s.act {
+                            Act::Toggle(What::Quick(Quick::Main)) => "quick",
+                            Act::Open(What::Menu(Menu::ConfirmRestart)) => "restart",
+                            Act::Open(What::Menu(Menu::ConfirmShutdown)) => "shutdown",
+                            Act::Toggle(What::Home) => "clock",
+                            Act::Session(_) => panic!("a taskbar click must not end a session"),
+                            _ => continue,
+                        };
+                        let (start, stop) = if edge.upright() { (s.r.y, s.r.y + s.r.h) } else { (s.r.x, s.r.x + s.r.w) };
+                        assert!(start >= end - 0.01 && stop > start);
+                        end = stop;
+                        order.push(name);
+                    }
+                    let mut want = vec!["quick"];
+                    if restart {
+                        want.push("restart");
+                    }
+                    if shutdown {
+                        want.push("shutdown");
+                    }
+                    want.push("clock");
+                    assert_eq!(order, want);
+                }
             }
         }
     }

@@ -292,10 +292,11 @@ pub fn calendar_name(of: Calendar) -> &'static str {
 
 /// A way to show the date is called what it looks like today.
 pub fn date_name(st: &State, d: DateShows) -> String {
-    if d == DateShows::Off {
-        tr("Off").into()
-    } else {
-        st.bar_date(d)
+    match d {
+        DateShows::Off => tr("Off").into(),
+        // Keep it distinct even if the Windows format happens to match today.
+        DateShows::Dmy => "dd/mm/yyyy".into(),
+        _ => st.bar_date(d),
     }
 }
 
@@ -403,6 +404,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "status.calendar",
             "status.hidden",
             "status.battery_percent",
+            "status.restart_button",
+            "status.shutdown_button",
             "status.devices",
             "status.keyboard",
             "status.keyboard_pill",
@@ -863,6 +866,8 @@ fn islands(l: &mut List) {
             );
         }
     }
+    l.toggle(tr("Restart"), "", cfg.status.restart_button, |c| c.status.restart_button ^= true);
+    l.toggle(tr("Shut down"), "", cfg.status.shutdown_button, |c| c.status.shutdown_button ^= true);
     if st.net.bluetooth.is_some() {
         l.toggle(tr("Batteries of devices"), tr("A small ring for each one that is connected over Bluetooth"), cfg.status.devices, |c| c.status.devices ^= true);
     }

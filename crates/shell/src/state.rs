@@ -88,6 +88,8 @@ pub enum Menu {
     /// The tools of Windows, as under Win+X.
     System,
     Power,
+    ConfirmRestart,
+    ConfirmShutdown,
     /// The languages to choose from.
     Language,
     /// The calendars to choose from, for the months and as the second one.
@@ -1071,6 +1073,7 @@ impl State {
         match how {
             DateShows::Day => format!("{d} {}", self.day_number(day)),
             DateShows::Windows => short(),
+            DateShows::Dmy => format!("{:02}/{:02}/{:04}", day.d, day.m, day.y),
             DateShows::Full => format!("{d} {}", short()),
             DateShows::Off => String::new(),
         }

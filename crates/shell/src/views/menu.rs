@@ -314,6 +314,11 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let line = |(which, label): (Detail, &str)| i(if now == which { g::CHECK } else { NONE }, label, Act::Set(std::rc::Rc::new(move |c| c.ai.detail = which)));
             super::settings::details().map(line).into()
         }
+        Menu::ConfirmRestart | Menu::ConfirmShutdown => {
+            let (glyph, label, session) = if *m == Menu::ConfirmRestart { (g::RESTART, tr("Restart"), Session::Restart) } else { (g::POWER, tr("Shut down"), Session::ShutDown) };
+            // First selectable row is safe for keyboard navigation. Only the last row can end the session.
+            vec![says(QUESTION, format!("{label}?")), None, i(g::CLOSE, tr("Cancel"), Act::None), bad(glyph, label, Act::Session(session))]
+        }
         Menu::Power => {
             let mut v = vec![i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)), i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep))];
             if st.can_hibernate {
@@ -492,6 +497,20 @@ fn rows(ui: &mut Ui, mut a: Rect, items: Vec<Option<Item>>, row: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn status_power_menus_offer_cancel_before_the_requested_action() {
+        let st = crate::ui::tests::state();
+        for (menu, expected) in [(Menu::ConfirmRestart, Session::Restart), (Menu::ConfirmShutdown, Session::ShutDown)] {
+            let rows = items(&st, crate::ui::tests::screen(1080.0), &menu);
+            let mut choices = rows.iter().flatten().filter(|i| i.glyph != QUESTION && i.glyph != NOTE);
+            let cancel = choices.next().unwrap();
+            assert!(matches!(cancel.act, Act::None) && cancel.label == tr("Cancel"));
+            let confirm = choices.next().unwrap();
+            assert!(confirm.bad && matches!(confirm.act, Act::Session(s) if s == expected));
+            assert!(choices.next().is_none());
+        }
+    }
+
     #[test]
     fn the_typeface_in_use_comes_first_and_only_once() {
         let mut st = crate::ui::tests::state();

@@ -129,8 +129,8 @@ choice!(
     Percentage { Always, Low, Never }
 );
 choice!(
-    /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
-    DateShows { Day, Windows, Full, Off }
+    /// Dmy always uses the Gregorian date and literal slashes, independent of Windows region settings.
+    DateShows { Day, Windows, Dmy, Full, Off }
 );
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(
@@ -852,6 +852,8 @@ pub struct Status {
     pub calendar: bool,
     pub hidden: Vec<Symbol>,
     pub battery_percent: Percentage,
+    pub restart_button: bool,
+    pub shutdown_button: bool,
     /// A ring for the battery of each Bluetooth device that is connected.
     pub devices: bool,
     pub keyboard: Shows,
@@ -1208,6 +1210,8 @@ impl Default for Status {
             calendar: false,
             hidden: vec![],
             battery_percent: Percentage::Always,
+            restart_button: false,
+            shutdown_button: false,
             devices: false,
             keyboard: Shows::Auto,
             keyboard_pill: true,
@@ -1502,6 +1506,19 @@ mod tests {
         assert_eq!(c.reset(&["bar.pins", "bar.none", "none.at_all"]).bar.pins, None);
         assert_eq!((c.bar.zone(Island::Tray), c.reset(&["bar.order"]).bar.zone(Island::Tray)), (None, Some(Zone::Middle)));
     }
+    #[test]
+    fn status_options_are_opt_in_and_survive_reload() {
+        let mut c = Config::parse("[status]\ndate = \"windows\"\ntwo_lines = true");
+        assert!(c.status.two_lines && c.status.date == DateShows::Windows);
+        assert!(!c.status.restart_button && !c.status.shutdown_button);
+        c.status.date = DateShows::Dmy;
+        c.status.shutdown_button = true;
+        assert_eq!(Config::parse(&c.text().unwrap()).status, c.status);
+        c.status.restart_button = true;
+        assert_eq!(Config::parse(&c.text().unwrap()).status, c.status);
+        assert_eq!(c.reset(&["status.date", "status.restart_button", "status.shutdown_button"]).status, Status { two_lines: true, ..Default::default() });
+    }
+
     #[test]
     fn timers_of_ones_own_stay_sensible() {
         let c = Config::parse("[home]\nbreak_minutes = 999\ntimers = [0, 45]\n");
