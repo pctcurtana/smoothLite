@@ -25,12 +25,25 @@ jobs:
           if ((git rev-parse HEAD) -ne $env:SOURCE_REV) { throw 'Unexpected source revision' }
           $status = Get-MpComputerStatus
           if (!$status.AntivirusEnabled) { throw 'Defender unavailable' }
-          if ($status.AntivirusSignatureAge -gt 1) { Update-MpSignature }
           Get-MpComputerStatus | Format-List AntivirusEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, RealTimeProtectionEnabled
       - name: Prepare the x64 MSVC target
         run: rustup target add $env:TARGET_TRIPLE
       - name: Compile the locked Rust release for x64
         run: cargo build --release --locked -p smooth-shell --target $env:TARGET_TRIPLE
+      - name: Refresh Defender signatures and allow for service restarts
+        shell: pwsh
+        run: |
+          foreach ($source in 'MMPC', 'MicrosoftUpdateServer', 'MMPC') {
+            try {
+              $s = Get-MpComputerStatus -ErrorAction Stop
+              if ($s.AntivirusEnabled -and $s.AntivirusSignatureAge -le 1) { break }
+              Update-MpSignature -UpdateSource $source -ErrorAction Stop
+            } catch {
+              Write-Warning $_.Exception.Message
+            }
+            Start-Sleep -Seconds 15
+          }
+          Get-MpComputerStatus | Format-List AntivirusEnabled, AntivirusSignatureAge, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, RealTimeProtectionEnabled
       - name: Check architecture and scan the exact output with Microsoft Defender
         shell: pwsh
         run: |
