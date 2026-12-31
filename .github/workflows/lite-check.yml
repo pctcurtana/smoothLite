@@ -17,5 +17,5 @@ jobs:
           persist-credentials: false
       - run: rustup update stable --no-self-update && rustup default stable
       - run: cargo check --workspace --all-targets --locked
-      - run: cargo test --locked -p smooth-shell lite::tests
+      - run: cargo test --locked -p smooth-shell
       - run: cargo test --locked -p smooth-core
