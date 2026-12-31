@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   verify:
@@ -27,8 +28,10 @@ jobs:
           if (!$status.AntivirusEnabled) { throw 'Defender unavailable' }
           Get-MpComputerStatus | Format-List AntivirusEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, RealTimeProtectionEnabled
       - name: Prepare the x64 MSVC target
+        if: github.event_name == 'workflow_dispatch'
         run: rustup target add $env:TARGET_TRIPLE
       - name: Compile the locked Rust release for x64
+        if: github.event_name == 'workflow_dispatch'
         run: cargo build --release --locked -p smooth-shell --target $env:TARGET_TRIPLE
       - name: Refresh Defender signatures and allow for service restarts
         shell: pwsh
@@ -44,6 +47,14 @@ jobs:
             Start-Sleep -Seconds 15
           }
           Get-MpComputerStatus | Format-List AntivirusEnabled, AntivirusSignatureAge, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, RealTimeProtectionEnabled
+      - name: Retrieve the existing x64 build for an independent check
+        if: github.event_name == 'push'
+        uses: actions/download-artifact@v4
+        with:
+          name: SmoothLite-v0.7.1-x64
+          github-token: ${{ github.token }}
+          run-id: 52910237126
+          path: target/x86_64-pc-windows-msvc/release
       - name: Check architecture and scan the exact output with Microsoft Defender
         shell: pwsh
         run: |
@@ -57,8 +68,17 @@ jobs:
           if (!$status.AntivirusEnabled -or $status.AntivirusSignatureAge -gt 2) { throw 'Defender unavailable or outdated' }
           $scanner = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           $cmd = if ($scanner) { $scanner.FullName } else { "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
-          & $cmd -Scan -ScanType 3 -File $file
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $before -ne 'AC764F428D432B6C49B98013B0B2BC81DA807BBCDD5224F6E43BF71DE1564C20') { throw 'Artifact digest mismatch' }
+          # A skipped path can return success. Require positive scan evidence outside the build workspace.
+          $scratch = New-Item -ItemType Directory -Path (Join-Path $env:USERPROFILE ("Downloads\Verification-" + [guid]::NewGuid())) -Force
+          $sample = Join-Path $scratch.FullName 'smooth.exe'
+          Copy-Item -LiteralPath $file -Destination $sample
+          if ((Get-FileHash $sample -Algorithm SHA256).Hash -ne $before) { throw 'Scan input changed' }
+          $report = & $cmd -Scan -ScanType 3 -File $sample
+          $report | Write-Output
           if ($LASTEXITCODE -ne 0) { throw 'Defender scan did not pass' }
+          if (($report -match 'skipped') -or !($report -match 'found no threats')) { throw 'No explicit clean scan result' }
+          if ((Get-FileHash $sample -Algorithm SHA256).Hash -ne $before) { throw 'Scanned copy changed' }
           $found = Get-MpThreatDetection | Where-Object { $_.Resources -match 'smooth\.exe' }
           if ($found -or !(Test-Path $file)) { throw 'Defender detected or removed the file' }
           if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $before) { throw 'File changed during scan' }
