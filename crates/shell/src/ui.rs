@@ -702,6 +702,31 @@ pub mod tests {
     }
 
     #[test]
+    fn liquid_clarity_has_no_dead_range_at_low_or_high_tint() {
+        let mut st = state();
+        st.cfg.look.liquid = true;
+        for dark in [true, false] {
+            for strength in [0.30, 0.62, 0.95] {
+                st.cfg.look.tint = strength;
+                st.colour(dark, st.accent);
+                let mut last = 1.1;
+                for percent in 0..=100 {
+                    st.cfg.look.liquid_clarity = percent as f32;
+                    let l = st.bar_glass().unwrap();
+                    let [alpha, blur, shadow] = l.opacity();
+                    assert!(alpha < last);
+                    assert!((alpha - (100 - percent) as f32 / 100.0).abs() < 0.00001);
+                    assert!(l.tint(&st.pal).iter().all(|(_, color)| color.a == 1.0));
+                    if percent == 100 {
+                        assert_eq!((alpha, blur, shadow), (0.0, 0.0, 0.0));
+                    }
+                    last = alpha;
+                }
+            }
+        }
+    }
+
+    #[test]
     fn compositor_swaps_the_taskbar_finish_in_place() {
         use smooth_compose::glass::{Backdrop, Glass, GlassStyle};
         let easel = Easel::new();

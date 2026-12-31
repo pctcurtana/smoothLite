@@ -112,7 +112,7 @@ $rows = @()
 foreach ($round in 1..3) {
     foreach ($pos in 0..2) {
         switch (($round - 1 + $pos) % 3) {
-            0 { if ($old) { $rows += Measure-LiteIdle $old 'Previous' $false $round } }
+            0 { if ($old) { $rows += Measure-LiteIdle $old 'Previous' $true $round } }
             1 { $rows += Measure-LiteIdle $latest 'Current-off' $false $round }
             2 { $rows += Measure-LiteIdle $latest 'Current-on' $true $round }
         }
@@ -122,7 +122,7 @@ $rows | Export-Csv 'idle.csv' -NoTypeInformation
 $summary = @(
     '## SmoothLite x64 idle comparison'
     "$env:ImageOS / $cores logical CPUs. One monitor, trial mode, 10 s warm-up, 30 samples per run. Medians of three runs. CPU is per machine."
-    "Current run $env:CURRENT_RUN. Previous run $env:PREVIOUS_RUN. Date and power buttons enabled in all runs. Current-on enables Liquid Glass."
+    "Current run $env:CURRENT_RUN. Previous run $env:PREVIOUS_RUN. Date and power buttons enabled in all runs. Liquid Glass enabled in Previous and Current-on."
     ''
     '| Profile | EXE bytes | Working set MiB | Private committed MiB | CPU % |'
     '|---|---:|---:|---:|---:|'

@@ -782,7 +782,9 @@ fn agent(title: &str, phase: Phase) -> Agent {
 
 fn finish(p: &Painter, st: &State, r: Rect, radius: f32, liquid: Option<smooth_compose::glass::Liquid>) {
     if let Some(l) = liquid {
-        p.fill_gradient(r, radius, &l.tint(&st.pal), false);
+        let alpha = l.opacity()[0];
+        let stops = l.tint(&st.pal).map(|(pos, c)| (pos, c.alpha(alpha)));
+        p.fill_gradient(r, radius, &stops, false);
         p.fill_gradient(r, radius, &l.sides(), true);
         p.stroke_gradient(r, radius, 1.0 + 0.35 * l.edge, &l.rim());
     } else {
@@ -794,7 +796,7 @@ fn finish(p: &Painter, st: &State, r: Rect, radius: f32, liquid: Option<smooth_c
 fn glass(p: &mut Painter, st: &State, what: &What, r: Rect, radius: f32) {
     let liquid = st.surface_glass(what);
     let shadow = if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 0.018 } else { 0.007 };
-    let shadow = shadow * liquid.map_or(1.0, |l| l.shadow);
+    let shadow = shadow * liquid.map_or(1.0, |l| l.opacity()[2]);
     for i in (1..=14).rev().filter(|_| shadow > 0.0) {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(shadow));

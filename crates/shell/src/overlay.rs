@@ -1322,6 +1322,19 @@ impl Overlay {
         let r = self.edge.place(self.whole_screen(), Seat { at: at * self.scale, ..Default::default() });
         let _ = self.touch.at(r.x, r.y, time);
     }
+    pub fn update_transparency(&self, st: &State) -> Result<()> {
+        let liquid = st.bar_glass();
+        if let Some(b) = &self.band {
+            b.transparency(liquid)?;
+        }
+        for (_, s) in &self.bar {
+            if matches!(s.what, What::Island(_)) {
+                s.glass.transparency(liquid)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Reposition just the clipped reflection, with no repaint of the taskbar contents.
     pub fn reflect(&self, st: &State, slot: Slot, point: Option<(f32, f32)>) {
         let Slot::Bar(_) = slot else { return };

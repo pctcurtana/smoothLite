@@ -89,27 +89,32 @@ jobs:
         shell: pwsh
         run: |
           $dir = "target\$env:TARGET_TRIPLE\release"
-          function Render-Lite([string]$view, [string]$out, [string]$liquid, [string]$scale) {
-            & "$dir\smooth.exe" --render $view "$dir\$out.png" vi 'set=status.date="dmy"' set=status.two_lines=true set=status.restart_button=true set=status.shutdown_button=true "set=look.liquid=$liquid" "scale=$scale" | Out-Host
+          function Render-Lite([string]$view, [string]$out, [string]$liquid, [string]$scale, [int]$clarity = 55) {
+            & "$dir\smooth.exe" --render $view "$dir\$out.png" vi 'set=status.date="dmy"' set=status.two_lines=true set=status.restart_button=true set=status.shutdown_button=true "set=look.liquid=$liquid" "set=look.liquid_clarity=$clarity.0" "scale=$scale" | Out-Host
             if ($LASTEXITCODE -ne 0 -or !(Test-Path "$dir\$out.png")) { throw "Could not render $view" }
             return (Get-FileHash "$dir\$out.png").Hash
           }
           $classic = Render-Lite island-status classic false 2
           $glass = Render-Lite island-status preview true 2
           if ($classic -eq $glass) { throw 'Expected a different taskbar' }
+          $levels = foreach ($percent in 0,50,100) {
+            Render-Lite island-status "clarity-$percent" true 2 $percent
+          }
+          if (($levels | Sort-Object -Unique).Count -ne 3) { throw 'Clarity levels must look different' }
           $before = Render-Lite quick before false 1
-          $after = Render-Lite quick after true 1
+          $after = Render-Lite quick after true 1 100
           if ($before -ne $after) { throw 'The quick panel changed' }
           Render-Lite settings-look settings true 1
       - uses: actions/upload-artifact@v4
         with:
-          name: SmoothLite-0.7.1-Liquid-Glass-x64
+          name: SmoothLite-0.7.1-Glass-Fix-x64
           retention-days: 7
           if-no-files-found: error
           path: |
             target/x86_64-pc-windows-msvc/release/smooth.exe
             target/x86_64-pc-windows-msvc/release/SHA256SUMS.txt
             target/x86_64-pc-windows-msvc/release/preview.png
+            target/x86_64-pc-windows-msvc/release/clarity-*.png
             target/x86_64-pc-windows-msvc/release/classic.png
             target/x86_64-pc-windows-msvc/release/settings.png
 
@@ -138,7 +143,7 @@ jobs:
             for (const run of data.workflow_runs) {
               if (run.id >= context.runId || run.head_repository?.full_name !== process.env.GITHUB_REPOSITORY) continue;
               const a = await github.rest.actions.listWorkflowRunArtifacts({...context.repo, run_id: run.id});
-              const item = a.data.artifacts.find(x => !x.expired && ['SmoothLite-0.7.1-taskbar-x64', 'SmoothLite-0.7.1-Liquid-Glass-x64'].includes(x.name));
+              const item = a.data.artifacts.find(x => !x.expired && ['SmoothLite-0.7.1-taskbar-x64', 'SmoothLite-0.7.1-Liquid-Glass-x64', 'SmoothLite-0.7.1-Glass-Fix-x64'].includes(x.name));
               if (item) {
                 set('previous', run.id);
                 set('previous_name', item.name);
@@ -149,7 +154,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           run-id: ${{ steps.releases.outputs.current }}
-          name: SmoothLite-0.7.1-Liquid-Glass-x64
+          name: SmoothLite-0.7.1-Glass-Fix-x64
           path: candidate
           github-token: ${{ github.token }}
       - if: steps.releases.outputs.previous != ''

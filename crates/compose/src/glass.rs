@@ -107,9 +107,18 @@ pub struct Liquid {
 }
 
 impl Liquid {
+    /// A linear tint fade, independent of the global tint strength. Retain most
+    /// of the blur at everyday settings and let the desktop through at the end.
+    pub fn opacity(self) -> [f32; 3] {
+        let t = self.clarity.clamp(0.0, 1.0);
+        let blur = 1.0 - t.powi(4);
+        // The nine-grid shadow also covers the interior underneath the glass.
+        [1.0 - t, blur, self.shadow * blur]
+    }
+    /// Opaque gradient. Opacity is applied to the visual, so dragging the slider
+    /// never needs to recreate a brush or to redraw the icons.
     pub fn tint(self, p: &Palette) -> [(f32, Color); 7] {
-        let clear = |c: Color| c.alpha((c.a * (1.0 - 0.55 * self.clarity)).max(if p.dark { 0.29 } else { 0.47 }));
-        let (top, bottom) = (clear(p.tint.0), clear(p.tint.1));
+        let (top, bottom) = (p.tint.0.alpha(1.0), p.tint.1.alpha(1.0));
         let glint = |c: Color, t: f32| c.mix(Color::WHITE, self.shine * t);
         [
             (0.0, glint(top, 0.68)),
@@ -146,7 +155,7 @@ pub struct Glass {
     /// Hardly a trace of white, and only while the glass is drawn anew.
     veil: SpriteVisual,
     shadow: SpriteVisual,
-    shadow_strength: Cell<f32>,
+    opacity: Cell<[f32; 3]>,
     reflection: RefCell<Option<Reflection>>,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
@@ -230,7 +239,7 @@ impl Glass {
             tint,
             veil,
             shadow,
-            shadow_strength: Cell::new(1.0),
+            opacity: Cell::new([1.0; 3]),
             reflection: RefCell::new(None),
             rim,
             content,
@@ -322,16 +331,30 @@ impl Glass {
         Ok(brush)
     }
 
+    /// Update only the three background layers. Content, rim, reflections and
+    /// unrelated surfaces keep their original opacity.
+    pub fn transparency(&self, liquid: Option<Liquid>) -> Result<()> {
+        let next = liquid.map_or([1.0; 3], Liquid::opacity);
+        if self.opacity.get() == next {
+            return Ok(());
+        }
+        if !self.bare.get() {
+            for (v, alpha) in [&self.tint, &self.backdrop, &self.shadow].into_iter().zip(next) {
+                v.StopAnimation(h!("Opacity"))?;
+                v.SetOpacity(alpha)?;
+            }
+        }
+        self.opacity.set(next);
+        Ok(())
+    }
+
     /// Change the finish without rebuilding the backdrop when opening a panel.
     pub fn finish(&self, p: &Palette, liquid: Option<Liquid>) -> Result<()> {
         let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
         if let Some(old) = self.reflection.take() {
             self.tint.Parent()?.Children()?.Remove(&old.root)?;
         }
-        let strength = liquid.map_or(1.0, |l| l.shadow);
-        if self.shadow_strength.replace(strength) != strength && !self.bare.get() {
-            self.shadow.SetOpacity(strength)?;
-        }
+        self.transparency(liquid)?;
         let Some(l) = liquid else {
             self.tint.SetBrush(&self.gradient(&[(0.0, p.tint.0), (1.0, p.tint.1)], false)?)?;
             line.SetStrokeBrush(&self.gradient(&[(0.0, p.rim.0), (1.0, p.rim.1)], false)?)?;
@@ -494,12 +517,14 @@ impl Glass {
         if self.bare.replace(on) == on {
             return Ok(());
         }
-        fade(&self.shadow, None, if on { 0.0 } else { self.shadow_strength.get() }, time, Duration::ZERO)?;
+        let opacity = if on { [0.0; 3] } else { self.opacity.get() };
+        for (v, alpha) in [&self.tint, &self.backdrop, &self.shadow].into_iter().zip(opacity) {
+            fade(v, None, alpha, time, Duration::ZERO)?;
+        }
         if let Some(r) = self.reflection.borrow().as_ref() {
             fade(&r.root, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO)?;
         }
-        let parts: [Visual; 3] = [self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
-        parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
+        fade(&self.rim, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO)
     }
     /// It ends where windows begin, so it throws no shadow on them.
     pub fn flat(&self) -> Result<()> {
@@ -688,4 +713,35 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::WinRT::*;
+
+    #[test]
+    fn transparency_updates_existing_visuals_and_restores_panel_opacity() {
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let gfx = Gfx::new().unwrap();
+        let g = Glass::new(&gfx, (800.0, 600.0)).unwrap();
+        let pal = Palette::new(true, Color::WHITE, 0.3);
+        let mut l = Liquid { clarity: 0.0, edge: 0.8, shine: 0.65, shadow: 0.85, pointer: false };
+        g.finish(&pal, Some(l)).unwrap();
+        let read = || [g.tint.Opacity().unwrap(), g.backdrop.Opacity().unwrap(), g.shadow.Opacity().unwrap()];
+        assert_eq!(read(), [1.0, 1.0, 0.85]);
+        for i in (0..=100).chain((0..100).rev()) {
+            l.clarity = i as f32 / 100.0;
+            g.transparency(Some(l)).unwrap();
+            assert_eq!(read(), l.opacity());
+            assert_eq!(g.content.Opacity().unwrap(), 1.0);
+            assert_eq!(g.rim.Opacity().unwrap(), 1.0);
+        }
+        l.clarity = 1.0;
+        g.transparency(Some(l)).unwrap();
+        assert_eq!(read(), [0.0; 3]);
+        g.finish(&pal, None).unwrap();
+        assert_eq!(read(), [1.0; 3]);
+    }
 }

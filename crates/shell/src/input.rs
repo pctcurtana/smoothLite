@@ -964,7 +964,26 @@ impl App {
                 self.st.size = Some(General::size_at(v));
                 self.dirty |= topic::VIEW;
             }
-            Slide::LiquidClarity => self.set(|c| c.look.liquid_clarity = (v * 20.0).round() * 5.0),
+            Slide::LiquidClarity => {
+                if !v.is_finite() {
+                    return;
+                }
+                let value = (v.clamp(0.0, 1.0) * 100.0).round();
+                if self.st.cfg.look.liquid_clarity == value {
+                    return;
+                }
+                // Keep the active slider and its scroll position intact while dragging.
+                self.st.cfg.look.liquid_clarity = value;
+                self.unsaved.config = true;
+                self.later(Tick::Save, 400);
+                self.dirty |= topic::VIEW;
+                for screen in &self.screens {
+                    if screen.update_transparency(&self.st).is_err() {
+                        self.after(Tick::Restyle, 25);
+                        break;
+                    }
+                }
+            }
             Slide::LiquidEdge => self.set(|c| c.look.liquid_edge = (v * 20.0).round() * 5.0),
             Slide::LiquidShine => self.set(|c| c.look.liquid_shine = (v * 20.0).round() * 5.0),
             Slide::LiquidShadow => self.set(|c| c.look.liquid_shadow = (v * 20.0).round() * 5.0),
