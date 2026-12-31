@@ -70,6 +70,15 @@ jobs:
           $cmd = if ($scanner) { $scanner.FullName } else { "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" }
           if ($env:GITHUB_EVENT_NAME -eq 'push' -and $before -ne 'AC764F428D432B6C49B98013B0B2BC81DA807BBCDD5224F6E43BF71DE1564C20') { throw 'Artifact digest mismatch' }
           # A skipped path can return success. Require positive scan evidence outside the build workspace.
+          # The hosted image may exclude the entire system volume. Restore coverage on this disposable runner.
+          $systemDrive = $env:SystemDrive.TrimEnd('\')
+          foreach ($entry in (Get-MpPreference).ExclusionPath) {
+            if ($entry -and $entry.TrimEnd('\') -eq $systemDrive) {
+              Remove-MpPreference -ExclusionPath $entry -ErrorAction Stop
+              Write-Output 'Removed the hosted image system drive exclusion'
+            }
+          }
+          Start-Sleep -Seconds 4
           $scratch = New-Item -ItemType Directory -Path (Join-Path $env:USERPROFILE ("Downloads\Verification-" + [guid]::NewGuid())) -Force
           $sample = Join-Path $scratch.FullName 'smooth.exe'
           Copy-Item -LiteralPath $file -Destination $sample
