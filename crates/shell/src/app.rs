@@ -163,7 +163,7 @@ const TOLD: Duration = Duration::from_millis(3500);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
 
-const CONFIG: &str = "config.toml";
+const CONFIG: &str = "lite-config.toml";
 const TODOS: &str = "todos.json";
 const OWN: &str = "events.json";
 const STASH: &str = "stash.json";
@@ -360,7 +360,6 @@ pub struct App {
     wish: String,
     /// Whether somebody can see the words.
     sings: bool,
-    used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
     /// How many times in a row the screens could not be set up.
@@ -434,7 +433,8 @@ impl App {
     pub fn new(run: Run) -> Result<App> {
         let _ = std::fs::create_dir_all(util::data_dir());
         let config_at = written(&file(CONFIG));
-        let cfg = Config::load(&file(CONFIG));
+        let mut cfg = Config::load(&file(CONFIG));
+        crate::lite::apply(&mut cfg);
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
@@ -443,15 +443,12 @@ impl App {
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
-        st.todos = store::load(&file(TODOS));
         st.own = store::load(&file(OWN));
         st.stash = store::load_with(&file(STASH), vault::unseal);
         st.stash.most = Some(st.cfg.feeds.remember);
-        st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
         st.contrast = util::contrast();
         st.battery = power::battery();
-        st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
         st.installed = crate::install::installed();
         media::quiet(&st.cfg.pill.quiet);
@@ -538,7 +535,6 @@ impl App {
             songs: HashMap::new(),
             wish: String::new(),
             sings: false,
-            used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             failed: 0,
             unpainted: 0,
@@ -597,7 +593,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.look_at_keyboard();
@@ -893,6 +889,10 @@ impl App {
     }
 
     fn tick(&mut self, t: Tick) {
+        // Also ignore late messages from a panel that has already closed.
+        if matches!(t, Tick::Limits | Tick::Github | Tick::Calendars | Tick::Update) {
+            return;
+        }
         match t {
             Tick::StartGroup => self.arm_start_group(),
             Tick::Minute => {
@@ -908,7 +908,6 @@ impl App {
                 }
                 self.power();
                 self.look_at_keyboard();
-                self.screen_time();
                 self.expire_clips();
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
@@ -1254,7 +1253,6 @@ impl App {
                 self.refresh_power();
             }
             Ev::Visible(on) => {
-                self.screen_time();
                 self.visible = on;
                 self.look_at_keyboard();
                 self.dirty |= topic::CLOCK;
@@ -1317,7 +1315,6 @@ impl App {
                 }
             }
             Ev::Ending => {
-                self.screen_time();
                 self.save_now();
             }
             Ev::Call(Call::Quit) => self.quit(),
@@ -1524,7 +1521,6 @@ impl App {
         let own = self.st.wins.iter().any(|w| w.hwnd == front);
         smooth_core::tasks::used(&mut self.recent, if own { front } else { h });
         if self.st.active != h {
-            self.screen_time();
             self.st.active = h;
             self.st.attention.remove(&h);
             if let Some(id) = self.st.owner.get(&h) {
@@ -1532,8 +1528,6 @@ impl App {
             }
             self.dirty |= topic::APPS;
         }
-        // The time goes to the browser, not to a profile that may be gone tomorrow.
-        self.used.0 = self.st.owner.get(&h).map(|id| self.st.profile(id).map_or(id, |p| &p.app).clone()).unwrap_or_default();
     }
 
     fn track(&mut self, t: Option<media::Track>) {
@@ -2636,20 +2630,6 @@ impl App {
         let _ = self.to.power.send(power::Pick::Refresh);
         let _ = self.to.light.send(power::Cmd::Refresh);
     }
-    /// Give the time since the last look to the app that was in front, unless nobody was there.
-    fn screen_time(&mut self) {
-        let now = util::now();
-        let secs = now - self.used.1;
-        self.used.1 = now;
-        if self.visible && (1..=300).contains(&secs) && util::idle_seconds() < 180 && !self.used.0.is_empty() {
-            let id = self.used.0.clone();
-            self.st.screen.add(self.st.today(), &id, secs);
-            self.unsaved.screen = true;
-            self.after(Tick::Save, 60_000);
-            self.dirty |= topic::SCREEN;
-        }
-    }
-
     // Panels.
 
     pub fn panel(&self) -> Option<&What> {
@@ -2829,7 +2809,6 @@ impl App {
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
-                self.screen_time();
             }
             What::Widget(i) if i.meter() => {
                 self.st.top.clear();
@@ -2842,7 +2821,6 @@ impl App {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
-                self.st.claude_ready = crate::install::claude_ready();
             }
             _ => {}
         }
@@ -3341,8 +3319,8 @@ impl App {
 
     /// The first moments of this copy. If it is an update, or one that had to be taken back, that is worth a word.
     fn arrived(&mut self) {
-        let kept = file("timer.json");
-        if kept.exists() {
+        let kept = file("lite-timer.json");
+        if self.st.cfg.home.timer && kept.exists() {
             let t: KeptTimer = store::load(&kept);
             if let Some(ms) = t.now(util::now()) {
                 let left = Duration::from_millis(ms as u64);
@@ -3382,6 +3360,9 @@ impl App {
         }
     }
     pub fn look_for_update(&mut self) {
+        if !self.st.cfg.general.updates {
+            return;
+        }
         if !self.st.update.busy() {
             self.st.update.stage = Stage::Looking;
             self.dirty |= topic::UPDATE;
@@ -3425,7 +3406,7 @@ impl App {
     pub fn timer_changed(&mut self) {
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
-        let kept = file("timer.json");
+        let kept = file("lite-timer.json");
         if let Some(t) = &self.st.timer {
             let t = KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus };
             let _ = store::save(&kept, &t);
@@ -3491,6 +3472,7 @@ impl App {
     /// Apart from `set`, or the program would hold a copy of all this for every one of its callers.
     fn changed(&mut self, was: Config) {
         self.st.cfg.repair();
+        crate::lite::apply(&mut self.st.cfg);
         let now = self.st.cfg.clone();
         if was == now {
             return;
@@ -3706,7 +3688,6 @@ impl App {
         wins::let_banner();
         // From now on nobody is told that this copy is running, so another one can take its place.
         win::destroy(self.host);
-        self.screen_time();
         self.save_now();
         audio::stop_listening();
         keys::stop();

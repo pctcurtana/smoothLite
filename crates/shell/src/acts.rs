@@ -746,7 +746,6 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
-            Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
                 if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
                     self.st.update.stage = Stage::Fetching(0.0);
@@ -1047,21 +1046,6 @@ impl App {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| c.weather.town = Some(t));
-                }
-            }
-            Field::Calendar => {
-                let from = text.trim().trim_matches('"').to_string();
-                if let Some(url) = smooth_core::feeds::calendar(&from).or_else(|| smooth_core::feeds::calendar_file(&from)) {
-                    clear(self);
-                    self.set_field(None);
-                    self.set(|c| {
-                        if !c.feeds.calendars.contains(&url) {
-                            c.feeds.calendars.push(url)
-                        }
-                    });
-                } else if !from.is_empty() {
-                    let path = from.contains('\\') || from.starts_with("file://") || (!from.contains("://") && from.contains('/'));
-                    self.say(tr(if path { "There is no such file" } else { "Only addresses that start with https:// work" }), "");
                 }
             }
             Field::Limits => {

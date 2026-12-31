@@ -172,7 +172,6 @@ pub enum Field {
     WifiPassword,
     Town,
     Github,
-    Calendar,
     /// A file or address with limits.
     Limits,
     Name,
@@ -393,8 +392,6 @@ pub enum Act {
     KeepSettings,
     LoadSettings,
     Claude(Claude),
-    /// Ask for a new version now.
-    LookForUpdate,
     Update,
     ColorPicker,
     Quit,
