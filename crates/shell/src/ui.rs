@@ -676,6 +676,51 @@ pub mod tests {
             out
         }
     }
+    #[test]
+    fn liquid_glass_only_appears_on_the_taskbar() {
+        use crate::state::{Page, Quick, What};
+        use smooth_core::config::{Animations, Glass, Island, Saving};
+        let mut st = state();
+        let bar = What::Island(Island::Status);
+        assert_eq!(st.surface_glass(&bar), None);
+        st.cfg.look.liquid = true;
+        st.cfg.look.saving = Saving::Never;
+        assert!(st.surface_glass(&bar).unwrap().pointer);
+        for w in [What::Home, What::Start, What::Calendar, What::Settings(Page::Look), What::Quick(Quick::Main), What::Widget(Island::Status)] {
+            assert_eq!(st.surface_glass(&w), None);
+        }
+        st.cfg.look.saving = Saving::Always;
+        assert!(!st.bar_glass().unwrap().pointer);
+        st.cfg.look.saving = Saving::Never;
+        st.cfg.look.animations = Animations::Off;
+        assert!(!st.bar_glass().unwrap().pointer);
+        st.look.transparency = false;
+        assert_eq!(st.bar_glass(), None);
+        st.look.transparency = true;
+        st.cfg.look.glass = Glass::Solid;
+        assert_eq!(st.bar_glass(), None);
+    }
+
+    #[test]
+    fn compositor_swaps_the_taskbar_finish_in_place() {
+        use smooth_compose::glass::{Backdrop, Glass, GlassStyle};
+        let easel = Easel::new();
+        let mut st = state();
+        st.cfg.look.liquid = true;
+        let style = GlassStyle::new(&easel.gfx, Backdrop::Live, 1.0, (1.0, 1.0), (0.0, 1.0)).unwrap();
+        let g = Glass::new(&easel.gfx, (1920.0, 1080.0)).unwrap();
+        g.style(&style, &st.pal, st.bar_glass()).unwrap();
+        for _ in 0..3 {
+            g.reflect(Some((260.0, 512.0)), 1.5).unwrap();
+            g.reflect(None, 1.5).unwrap();
+            g.finish(&st.pal, None).unwrap();
+            g.finish(&st.pal, st.bar_glass()).unwrap();
+        }
+        st.cfg.look.liquid_shine = 0.0;
+        g.finish(&st.pal, st.bar_glass()).unwrap();
+        g.reflect(Some((0.0, 0.0)), 1.0).unwrap();
+    }
+
     pub fn state() -> State {
         State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None })
     }

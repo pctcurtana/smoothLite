@@ -1187,7 +1187,7 @@ impl Surface {
         if matches!(what, What::Menu(_) | What::StartFolder(_)) {
             glass.over()?;
         }
-        glass.style(style, &cx.st.pal)?;
+        glass.style(style, &cx.st.pal, cx.st.surface_glass(what))?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what, cx.ctx.monitor), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
@@ -1238,6 +1238,10 @@ impl Surface {
         if change == views::Change::InPlace && other && !stays && !views::flows(&self.what, what) {
             change = views::Change::Page;
         }
+        // One surface can grow from a taskbar island into a full panel and back.
+        if other && cx.st.surface_glass(&self.what) != cx.st.surface_glass(what) {
+            self.glass.finish(&cx.st.pal, cx.st.surface_glass(what))?;
+        }
         self.what = what.clone();
         let sized = (px(r, cx.scale).w, px(r, cx.scale).h) != (self.page.size.w, self.page.size.h);
         if change == views::Change::Content {
@@ -1279,7 +1283,7 @@ impl Surface {
     }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
-        self.glass.style(style, &cx.st.pal)?;
+        self.glass.style(style, &cx.st.pal, cx.st.surface_glass(&self.what))?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

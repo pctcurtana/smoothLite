@@ -780,14 +780,26 @@ fn agent(title: &str, phase: Phase) -> Agent {
     Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase, by: Maker::T3, within: vec![] }
 }
 
-fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+fn finish(p: &Painter, st: &State, r: Rect, radius: f32, liquid: Option<smooth_compose::glass::Liquid>) {
+    if let Some(l) = liquid {
+        p.fill_gradient(r, radius, &l.tint(&st.pal), false);
+        p.fill_gradient(r, radius, &l.sides(), true);
+        p.stroke_gradient(r, radius, 1.0 + 0.35 * l.edge, &l.rim());
+    } else {
+        p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
+        p.stroke(r, radius, if st.pal.edge.is_some() { 2.0 } else { 1.0 }, st.pal.rim.0);
+    }
+}
+
+fn glass(p: &mut Painter, st: &State, what: &What, r: Rect, radius: f32) {
+    let liquid = st.surface_glass(what);
     let shadow = if st.pal.edge.is_some() { 0.0 } else { st.cfg.look.shadows / 100.0 } * if st.pal.dark { 0.018 } else { 0.007 };
+    let shadow = shadow * liquid.map_or(1.0, |l| l.shadow);
     for i in (1..=14).rev().filter(|_| shadow > 0.0) {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(shadow));
     }
-    p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-    p.stroke(r, radius, if st.pal.edge.is_some() { 2.0 } else { 1.0 }, st.pal.rim.0);
+    finish(p, st, r, radius, liquid);
 }
 
 /// One view the way the compositor would show it.
@@ -897,8 +909,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                 let whole = st.cfg.bar.backing == Backing::Always;
                 if whole {
                     let r = edge.place((w, h), Seat { at: -4.0, len: edge.turn((w, h)).0 + 8.0, off: -4.0, deep: layout::strip(st) + 4.0 });
-                    p.fill_gradient(r, 0.0, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
-                    p.stroke(r, 0.0, 1.0, st.pal.rim.0);
+                    finish(p, st, r, 0.0, st.bar_glass());
                 }
                 // The picture only shows the part of the screen at that edge.
                 let cut = match edge {
@@ -910,19 +921,19 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                 for (i, r) in &all {
                     let (r, what) = (r.offset(cut.0 + sunk.0, cut.1 + sunk.1), What::Island(*i));
                     if !whole || edge.turn((r.w, r.h)).1 > views::bar::PILL_H {
-                        glass(p, st, r, views::radius(st, &what, (r.w, r.h)));
+                        glass(p, st, &what, r, views::radius(st, &what, (r.w, r.h)));
                     }
                     view(p, st, ctx, &what, r, 0.0);
                 }
                 if let Some((r, what)) = &beside {
                     let r = r.offset(cut.0, cut.1);
-                    glass(p, st, r, views::radius(st, what, (r.w, r.h)));
+                    glass(p, st, what, r, views::radius(st, what, (r.w, r.h)));
                     view(p, st, ctx, what, r, scroll);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(st, x, (r.w, r.h)));
+                glass(p, st, x, r, views::radius(st, x, (r.w, r.h)));
                 view(p, st, ctx, x, r, scroll);
                 if let Some(f) = st.start_folder().filter(|_| *x == What::Start) {
                     let sheet = What::StartFolder(f.id);
@@ -930,7 +941,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], open: Option<&What>, screen: 
                     let folder = r.center(w, h);
                     let radius = views::radius(st, &sheet, (w, h));
                     p.fill(folder, radius, st.pal.tint.0.alpha(1.0));
-                    glass(p, st, folder, radius);
+                    glass(p, st, &sheet, folder, radius);
                     view(p, st, ctx, &sheet, folder, scroll);
                 }
             }

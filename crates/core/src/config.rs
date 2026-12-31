@@ -449,6 +449,13 @@ pub struct Switcher {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
+    /// Liquid Glass is opt-in and affects only the resting taskbar.
+    pub liquid: bool,
+    pub liquid_clarity: f32,
+    pub liquid_edge: f32,
+    pub liquid_shine: f32,
+    pub liquid_shadow: f32,
+    pub liquid_pointer: bool,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
     /// How dark the shadows are, in per cent. At 0 there are none.
@@ -1113,6 +1120,12 @@ impl Default for Look {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
+            liquid: false,
+            liquid_clarity: 55.0,
+            liquid_edge: 80.0,
+            liquid_shine: 65.0,
+            liquid_shadow: 85.0,
+            liquid_pointer: true,
             tint: 0.62,
             shadows: 100.0,
             corners: 100.0,
@@ -1424,7 +1437,8 @@ impl Config {
             pins.repair();
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
-        for part in [&mut self.look.shadows, &mut self.look.corners] {
+        let look = &mut self.look;
+        for part in [&mut look.shadows, &mut look.corners, &mut look.liquid_clarity, &mut look.liquid_edge, &mut look.liquid_shine, &mut look.liquid_shadow] {
             *part = if part.is_finite() { part.clamp(0.0, 100.0).round() } else { 100.0 };
         }
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -1506,6 +1520,21 @@ mod tests {
         assert_eq!(c.reset(&["bar.pins", "bar.none", "none.at_all"]).bar.pins, None);
         assert_eq!((c.bar.zone(Island::Tray), c.reset(&["bar.order"]).bar.zone(Island::Tray)), (None, Some(Zone::Middle)));
     }
+    #[test]
+    fn liquid_is_local_to_look_and_defaults_off_for_existing_files() {
+        let mut c = Config::parse("[look]\nglass='wallpaper'\ntint=0.45\n[status]\nrestart_button=true");
+        assert!(!c.look.liquid && c.look.glass == Glass::Wallpaper && c.look.tint == 0.45);
+        let old = c.clone();
+        c.look.liquid = true;
+        c.look.liquid_pointer = false;
+        c.look.liquid_edge = 150.0;
+        c.look.liquid_clarity = -1.0;
+        c.repair();
+        assert_eq!((c.look.liquid_edge, c.look.liquid_clarity), (100.0, 0.0));
+        assert_eq!(Config::parse(&c.text().unwrap()), c);
+        assert_eq!(c.reset(&["look.liquid", "look.liquid_pointer", "look.liquid_edge", "look.liquid_clarity"]), old);
+    }
+
     #[test]
     fn status_options_are_opt_in_and_survive_reload() {
         let mut c = Config::parse("[status]\ndate = \"windows\"\ntwo_lines = true");

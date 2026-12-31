@@ -356,6 +356,12 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Look => &[
             "look.theme",
             "look.glass",
+            "look.liquid",
+            "look.liquid_clarity",
+            "look.liquid_edge",
+            "look.liquid_shine",
+            "look.liquid_shadow",
+            "look.liquid_pointer",
             "look.tint",
             "look.shadows",
             "look.corners",
@@ -603,6 +609,39 @@ fn look(l: &mut List) {
     if own {
         l.pick(tr("Border"), "", picks!(cfg.look.border, look.border; tr("Off") => Border::Off, tr("Normal") => Border::Normal, tr("Clearer") => Border::Clear));
     }
+    l.section(tr("Taskbar"));
+    let vi = smooth_core::i18n::language_code() == "vi";
+    let look = &cfg.look;
+    let note = if !st.look.transparency || !own {
+        if vi { "Cần bật hiệu ứng trong suốt và tắt chế độ tương phản cao" } else { "Requires transparency and a standard contrast theme" }
+    } else if look.glass == Glass::Solid {
+        if vi { "Chọn Làm mờ trực tiếp hoặc Hình nền để hiện hiệu ứng" } else { "Choose Live or Wallpaper above to see the effect" }
+    } else if vi {
+        "Chỉ áp dụng cho thanh tác vụ"
+    } else {
+        "Only on the taskbar"
+    };
+    l.toggle("Liquid Glass", note, look.liquid, |c| c.look.liquid ^= true);
+    if look.liquid && own && st.look.transparency && look.glass != Glass::Solid {
+        for (vn, en, value, slide) in [
+            ("Độ trong suốt", "Transparency", look.liquid_clarity, Slide::LiquidClarity),
+            ("Độ sáng viền", "Rim light", look.liquid_edge, Slide::LiquidEdge),
+            ("Ánh phản chiếu", "Reflection", look.liquid_shine, Slide::LiquidShine),
+            ("Bóng dưới thanh", "Bar shadow", look.liquid_shadow, Slide::LiquidShadow),
+        ] {
+            if slide == Slide::LiquidEdge && look.border == Border::Off || slide == Slide::LiquidShadow && look.shadows == 0.0 {
+                continue;
+            }
+            l.amount(if vi { vn } else { en }, &percent(value), value / 100.0, slide);
+        }
+        let hint = if st.saving() || !st.moves() {
+            if vi { "Tạm dừng khi tiết kiệm pin hoặc tắt chuyển động" } else { "Paused when saving power or animations are off" }
+        } else {
+            ""
+        };
+        l.toggle(if vi { "Ánh sáng theo chuột" } else { "Follow pointer" }, hint, look.liquid_pointer, |c| c.look.liquid_pointer ^= true);
+    }
+    l.section(tr("Appearance"));
     l.pick(
         tr("Save power"),
         tr("Calmer, with the wallpaper as glass"),

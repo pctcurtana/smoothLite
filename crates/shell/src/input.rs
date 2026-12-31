@@ -408,6 +408,16 @@ impl App {
         }
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         self.point_at_tray(n, hit, at);
+        if self.st.cfg.look.liquid {
+            if let Some((w, slot, _)) = self.hover.filter(|old| hit.is_none_or(|h| (h.0, h.1) != (old.0, old.1))) {
+                if let Some(k) = self.index(w) {
+                    self.screens[k].reflect(&self.st, slot, None);
+                }
+            }
+            if let Some((_, slot, _)) = hit {
+                self.screens[n].reflect(&self.st, slot, at);
+            }
+        }
         if hit == self.hover {
             if let (true, Some(at)) = (over_apps, at) {
                 self.screens[n].lens_to(at);
@@ -954,6 +964,10 @@ impl App {
                 self.st.size = Some(General::size_at(v));
                 self.dirty |= topic::VIEW;
             }
+            Slide::LiquidClarity => self.set(|c| c.look.liquid_clarity = (v * 20.0).round() * 5.0),
+            Slide::LiquidEdge => self.set(|c| c.look.liquid_edge = (v * 20.0).round() * 5.0),
+            Slide::LiquidShine => self.set(|c| c.look.liquid_shine = (v * 20.0).round() * 5.0),
+            Slide::LiquidShadow => self.set(|c| c.look.liquid_shadow = (v * 20.0).round() * 5.0),
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::Growth => self.set(|c| c.bar.growth = ((Bar::GROWTH_MIN + (Bar::GROWTH_MAX - Bar::GROWTH_MIN) * v) * 20.0).round() / 20.0),
             Slide::Recent => self.set(|c| c.bar.recent = (Bar::RECENT_MAX as f32 * v).round() as u8),

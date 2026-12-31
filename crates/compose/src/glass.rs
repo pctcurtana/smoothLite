@@ -95,6 +95,48 @@ pub struct Shape {
     pub radius: f32,
 }
 
+/// Normalized settings for the optional finish on a taskbar. The preview and
+/// the compositor share the same optical profile. No extra backdrop is sampled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Liquid {
+    pub clarity: f32,
+    pub edge: f32,
+    pub shine: f32,
+    pub shadow: f32,
+    pub pointer: bool,
+}
+
+impl Liquid {
+    pub fn tint(self, p: &Palette) -> [(f32, Color); 7] {
+        let clear = |c: Color| c.alpha((c.a * (1.0 - 0.55 * self.clarity)).max(if p.dark { 0.29 } else { 0.47 }));
+        let (top, bottom) = (clear(p.tint.0), clear(p.tint.1));
+        let glint = |c: Color, t: f32| c.mix(Color::WHITE, self.shine * t);
+        [
+            (0.0, glint(top, 0.68)),
+            (0.055, glint(top, 0.35)),
+            (0.18, glint(top, 0.18)),
+            (0.47, top),
+            (0.80, bottom.mix(Color::BLACK, self.shine * 0.12)),
+            (0.94, glint(bottom, 0.09)),
+            (1.0, glint(bottom, 0.43)),
+        ]
+    }
+    pub fn rim(self) -> [(f32, Color); 5] {
+        let white = |a| Color::WHITE.alpha(self.edge * a);
+        [(0.0, white(0.98)), (0.22, white(0.42)), (0.56, white(0.16)), (0.84, white(0.25)), (1.0, white(0.69))]
+    }
+    pub fn sides(self) -> [(f32, Color); 6] {
+        let white = |a| Color::WHITE.alpha(self.shine * a);
+        [(0.0, white(0.44)), (0.012, white(0.18)), (0.065, white(0.0)), (0.935, white(0.0)), (0.988, white(0.11)), (1.0, white(0.39))]
+    }
+}
+
+struct Reflection {
+    root: ContainerVisual,
+    light: Option<SpriteVisual>,
+    last: Cell<Option<(i32, i32)>>,
+}
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
@@ -104,6 +146,8 @@ pub struct Glass {
     /// Hardly a trace of white, and only while the glass is drawn anew.
     veil: SpriteVisual,
     shadow: SpriteVisual,
+    shadow_strength: Cell<f32>,
+    reflection: RefCell<Option<Reflection>>,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
@@ -186,6 +230,8 @@ impl Glass {
             tint,
             veil,
             shadow,
+            shadow_strength: Cell::new(1.0),
+            reflection: RefCell::new(None),
             rim,
             content,
             above,
@@ -217,7 +263,7 @@ impl Glass {
         Ok(x)
     }
 
-    pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
+    pub fn style(&self, s: &GlassStyle, p: &Palette, liquid: Option<Liquid>) -> Result<()> {
         let c = &self.gfx.compositor;
         match &s.backdrop {
             Backdrop::Live => {
@@ -256,27 +302,93 @@ impl Glass {
             self.backdrop.StartAnimation(h!("Offset"), &expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
             self.backdrop.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w, g.h)"))?)?;
         }
-        let tint = c.CreateLinearGradientBrush()?;
-        tint.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        tint.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.tint.0))?)?;
-        tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
-        self.tint.SetBrush(&tint)?;
-
-        let rim = c.CreateLinearGradientBrush()?;
-        rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim.0))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.1))?)?;
-        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
-        line.SetStrokeBrush(&rim)?;
-        line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 })?;
-
+        self.finish(p, liquid)?;
         let Some(shadow) = &s.shadow else { return self.shadow.SetBrush(None::<&CompositionBrush>) };
         self.shadow.SetBrush(shadow)?;
         let (r, (dx, dy)) = (s.shadow_reach, s.shadow_drop);
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {}, g.py - g.h * g.ay - {}, 0)", r - dx, r - dy)))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+    }
+
+    fn gradient(&self, stops: &[(f32, Color)], horizontal: bool) -> Result<CompositionLinearGradientBrush> {
+        let c = &self.gfx.compositor;
+        let brush = c.CreateLinearGradientBrush()?;
+        brush.SetStartPoint(Vector2::default())?;
+        brush.SetEndPoint(if horizontal { Vector2 { X: 1.0, Y: 0.0 } } else { Vector2 { X: 0.0, Y: 1.0 } })?;
+        let colors = brush.ColorStops()?;
+        for &(at, color) in stops {
+            colors.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(color))?)?;
+        }
+        Ok(brush)
+    }
+
+    /// Change the finish without rebuilding the backdrop when opening a panel.
+    pub fn finish(&self, p: &Palette, liquid: Option<Liquid>) -> Result<()> {
+        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
+        if let Some(old) = self.reflection.take() {
+            self.tint.Parent()?.Children()?.Remove(&old.root)?;
+        }
+        let strength = liquid.map_or(1.0, |l| l.shadow);
+        if self.shadow_strength.replace(strength) != strength && !self.bare.get() {
+            self.shadow.SetOpacity(strength)?;
+        }
+        let Some(l) = liquid else {
+            self.tint.SetBrush(&self.gradient(&[(0.0, p.tint.0), (1.0, p.tint.1)], false)?)?;
+            line.SetStrokeBrush(&self.gradient(&[(0.0, p.rim.0), (1.0, p.rim.1)], false)?)?;
+            return line.SetStrokeThickness(if p.edge.is_some() { 2.0 } else { 1.0 });
+        };
+        self.tint.SetBrush(&self.gradient(&l.tint(p), false)?)?;
+        line.SetStrokeBrush(&self.gradient(&l.rim(), false)?)?;
+        line.SetStrokeThickness(1.0 + 0.35 * l.edge)?;
+        if l.shine == 0.0 {
+            return Ok(());
+        }
+        let c = &self.gfx.compositor;
+        let root = c.CreateContainerVisual()?;
+        let sides = c.CreateSpriteVisual()?;
+        sides.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?)?;
+        sides.StartAnimation(h!("Size"), &self.expr(h!("Vector2(g.w, g.h)"))?)?;
+        sides.SetBrush(&self.gradient(&l.sides(), true)?)?;
+        root.Children()?.InsertAtTop(&sides)?;
+        let light = if l.pointer {
+            let sprite = c.CreateSpriteVisual()?;
+            let brush = c.CreateRadialGradientBrush()?;
+            let stops = brush.ColorStops()?;
+            for (offset, a) in [(0.0, 0.24), (0.52, 0.10), (1.0, 0.0)] {
+                stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(offset, ui_color(Color::WHITE.alpha(a * l.shine)))?)?;
+            }
+            sprite.SetBrush(&brush)?;
+            sprite.SetOpacity(0.0)?;
+            root.Children()?.InsertAtTop(&sprite)?;
+            Some(sprite)
+        } else {
+            None
+        };
+        root.SetOpacity(if self.bare.get() { 0.0 } else { 1.0 })?;
+        self.tint.Parent()?.Children()?.InsertAbove(&root, &self.tint)?;
+        self.reflection.replace(Some(Reflection { root, light, last: Cell::new(None) }));
+        Ok(())
+    }
+
+    /// Reuse one small clipped light. Only mouse events update its position.
+    pub fn reflect(&self, at: Option<(f32, f32)>, scale: f32) -> Result<()> {
+        let reflection = self.reflection.borrow();
+        let Some(Reflection { light: Some(light), last, .. }) = reflection.as_ref() else { return Ok(()) };
+        let pos = at.map(|(x, y)| ((x / 2.0).round() as i32, (y / 2.0).round() as i32));
+        let old = last.replace(pos);
+        if old == pos {
+            return Ok(());
+        }
+        if let Some((x, y)) = at {
+            if old.is_none() {
+                light.SetSize(Vector2 { X: 180.0 * scale, Y: 120.0 * scale })?;
+            }
+            light.SetOffset(Vector3 { X: x - 90.0 * scale, Y: y - 74.0 * scale, Z: 0.0 })?;
+        }
+        if old.is_some() != pos.is_some() {
+            fade(light, None, if pos.is_some() { 1.0 } else { 0.0 }, Duration::from_millis(85), Duration::ZERO)?;
+        }
+        Ok(())
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
@@ -382,7 +494,11 @@ impl Glass {
         if self.bare.replace(on) == on {
             return Ok(());
         }
-        let parts: [Visual; 4] = [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
+        fade(&self.shadow, None, if on { 0.0 } else { self.shadow_strength.get() }, time, Duration::ZERO)?;
+        if let Some(r) = self.reflection.borrow().as_ref() {
+            fade(&r.root, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO)?;
+        }
+        let parts: [Visual; 3] = [self.backdrop.cast()?, self.tint.cast()?, self.rim.cast()?];
         parts.iter().try_for_each(|v| fade(v, None, if on { 0.0 } else { 1.0 }, time, Duration::ZERO))
     }
     /// It ends where windows begin, so it throws no shadow on them.

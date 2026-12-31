@@ -195,6 +195,10 @@ pub enum Slide {
     App(String),
     Seek,
     Tint,
+    LiquidClarity,
+    LiquidEdge,
+    LiquidShine,
+    LiquidShadow,
     Shadows,
     Corners,
     IconSize,
@@ -988,6 +992,22 @@ impl State {
             Saving::Always => true,
             Saving::Never => false,
         }
+    }
+    pub fn bar_glass(&self) -> Option<smooth_compose::glass::Liquid> {
+        let l = &self.cfg.look;
+        if !l.liquid || !self.look.transparency || self.contrast.is_some() || l.glass == smooth_core::config::Glass::Solid {
+            return None;
+        }
+        Some(smooth_compose::glass::Liquid {
+            clarity: l.liquid_clarity / 100.0,
+            edge: if l.border == Border::Off { 0.0 } else { l.liquid_edge / 100.0 },
+            shine: l.liquid_shine / 100.0,
+            shadow: l.liquid_shadow / 100.0,
+            pointer: l.liquid_pointer && self.moves() && !self.saving(),
+        })
+    }
+    pub fn surface_glass(&self, what: &What) -> Option<smooth_compose::glass::Liquid> {
+        if matches!(what, What::Island(_)) { self.bar_glass() } else { None }
     }
     /// The colours for everything.
     pub fn colour(&mut self, dark: bool, accent: Color) {

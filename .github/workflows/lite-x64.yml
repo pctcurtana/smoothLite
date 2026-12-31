@@ -85,21 +85,33 @@ jobs:
           $dir = Split-Path $file
           "$before  smooth.exe" | Set-Content (Join-Path $dir 'SHA256SUMS.txt') -Encoding ascii
           "Source: $env:SOURCE_REV | Windows x64 | SHA256: $before | Microsoft Defender: $($status.AntivirusSignatureVersion)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY
-      - name: Render the status area with the three options enabled
+      - name: Compare taskbar finishes and verify unchanged panel rendering
         shell: pwsh
         run: |
           $dir = "target\$env:TARGET_TRIPLE\release"
-          & "$dir\smooth.exe" --render island-status "$dir\preview.png" vi 'set=status.date="dmy"' set=status.two_lines=true set=status.restart_button=true set=status.shutdown_button=true scale=2 | Out-Host
-          if ($LASTEXITCODE -ne 0 -or !(Test-Path "$dir\preview.png")) { throw "Could not render the status area" }
+          function Render-Lite([string]$view, [string]$out, [string]$liquid, [string]$scale) {
+            & "$dir\smooth.exe" --render $view "$dir\$out.png" vi 'set=status.date="dmy"' set=status.two_lines=true set=status.restart_button=true set=status.shutdown_button=true "set=look.liquid=$liquid" "scale=$scale" | Out-Host
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path "$dir\$out.png")) { throw "Could not render $view" }
+            return (Get-FileHash "$dir\$out.png").Hash
+          }
+          $classic = Render-Lite island-status classic false 2
+          $glass = Render-Lite island-status preview true 2
+          if ($classic -eq $glass) { throw 'Expected a different taskbar' }
+          $before = Render-Lite quick before false 1
+          $after = Render-Lite quick after true 1
+          if ($before -ne $after) { throw 'The quick panel changed' }
+          Render-Lite settings-look settings true 1
       - uses: actions/upload-artifact@v4
         with:
-          name: SmoothLite-0.7.1-taskbar-x64
+          name: SmoothLite-0.7.1-Liquid-Glass-x64
           retention-days: 7
           if-no-files-found: error
           path: |
             target/x86_64-pc-windows-msvc/release/smooth.exe
             target/x86_64-pc-windows-msvc/release/SHA256SUMS.txt
             target/x86_64-pc-windows-msvc/release/preview.png
+            target/x86_64-pc-windows-msvc/release/classic.png
+            target/x86_64-pc-windows-msvc/release/settings.png
 
   idle:
     needs: verify
@@ -119,7 +131,6 @@ jobs:
           script: |
             const set = (key, value) => core.setOutput(key, String(value));
             set('current', context.runId);
-            set('previous_enabled', true);
             const {data} = await github.rest.actions.listWorkflowRuns({
               ...context.repo, workflow_id: 'lite-x64.yml', branch: 'lite-review',
               event: 'push', status: 'success', per_page: 10
@@ -127,7 +138,7 @@ jobs:
             for (const run of data.workflow_runs) {
               if (run.id >= context.runId || run.head_repository?.full_name !== process.env.GITHUB_REPOSITORY) continue;
               const a = await github.rest.actions.listWorkflowRunArtifacts({...context.repo, run_id: run.id});
-              const item = a.data.artifacts.find(x => !x.expired && x.name === 'SmoothLite-0.7.1-taskbar-x64');
+              const item = a.data.artifacts.find(x => !x.expired && ['SmoothLite-0.7.1-taskbar-x64', 'SmoothLite-0.7.1-Liquid-Glass-x64'].includes(x.name));
               if (item) {
                 set('previous', run.id);
                 set('previous_name', item.name);
@@ -138,7 +149,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           run-id: ${{ steps.releases.outputs.current }}
-          name: SmoothLite-0.7.1-taskbar-x64
+          name: SmoothLite-0.7.1-Liquid-Glass-x64
           path: candidate
           github-token: ${{ github.token }}
       - if: steps.releases.outputs.previous != ''
@@ -151,7 +162,6 @@ jobs:
       - name: Measure three idle runs per profile
         shell: pwsh
         env:
-          PREVIOUS_ENABLED: ${{ steps.releases.outputs.previous_enabled }}
           CURRENT_RUN: ${{ steps.releases.outputs.current }}
           PREVIOUS_RUN: ${{ steps.releases.outputs.previous }}
         run: ./.github/measure-lite.ps1

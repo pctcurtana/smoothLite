@@ -440,7 +440,7 @@ impl Overlay {
             done = done.and(s.redo(&cx, &self.style));
         }
         if let Some(b) = &self.band {
-            b.style(&self.style, &st.pal)?;
+            b.style(&self.style, &st.pal, st.bar_glass())?;
         }
         self.target = None;
         if let Some((l, _)) = self.line.take() {
@@ -520,7 +520,7 @@ impl Overlay {
         let (whole, time) = (self.whole(st), motion.popover());
         if whole && self.band.is_none() {
             let b = Glass::new(&self.gfx, (self.m.w as f32, self.m.h as f32))?;
-            b.style(&self.style, &st.pal)?;
+            b.style(&self.style, &st.pal, st.bar_glass())?;
             b.flat()?;
             self.bars.Children()?.InsertAtBottom(&b.root)?;
             self.band = Some(b);
@@ -1321,6 +1321,16 @@ impl Overlay {
         }
         let r = self.edge.place(self.whole_screen(), Seat { at: at * self.scale, ..Default::default() });
         let _ = self.touch.at(r.x, r.y, time);
+    }
+    /// Reposition just the clipped reflection, with no repaint of the taskbar contents.
+    pub fn reflect(&self, st: &State, slot: Slot, point: Option<(f32, f32)>) {
+        let Slot::Bar(_) = slot else { return };
+        let Some(item) = self.surface(slot) else { return };
+        if !matches!(item.what, What::Island(_)) {
+            return;
+        }
+        let glass = if self.whole(st) { self.band.as_ref().unwrap_or(&item.glass) } else { &item.glass };
+        let _ = glass.reflect(point.map(|(x, y)| (x * self.scale, y * self.scale)), self.scale);
     }
     /// An island rises to meet the pointer.
     pub fn lift(&self, i: Island, up: bool, motion: Motion) {

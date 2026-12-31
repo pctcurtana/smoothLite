@@ -32,7 +32,6 @@ function Read-LiteBuild([string]$folder, [string]$pin) {
 function Measure-LiteIdle($exe, [string]$label, [bool]$features, [int]$iteration) {
     $env:SMOOTH_HOME = Join-Path $env:RUNNER_TEMP ("lite-" + [guid]::NewGuid())
     New-Item -ItemType Directory -Path $env:SMOOTH_HOME | Out-Null
-    $mode = if ($features) { 'dmy' } else { 'windows' }
     $on = $features.ToString().ToLowerInvariant()
     @"
 [general]
@@ -40,11 +39,14 @@ welcomed = true
 [bar]
 order = ["apps", "pill", "status"]
 [status]
-date = "$mode"
+date = "dmy"
 two_lines = true
 seconds = false
-restart_button = $on
-shutdown_button = $on
+restart_button = true
+shutdown_button = true
+[look]
+liquid = $on
+liquid_pointer = true
 [feeds]
 clipboard = false
 "@ | Set-Content (Join-Path $env:SMOOTH_HOME 'lite-config.toml') -Encoding utf8NoBOM
@@ -67,10 +69,17 @@ clipboard = false
         $delta = $proc.TotalProcessorTime.TotalSeconds - $startCPU
         $elapsed = $clock.Elapsed.TotalSeconds
         if (![SmoothWindow]::Present($proc.Id)) { throw 'Taskbar disappeared' }
+        # Outside the CPU measurement window. Missing GPU counters are not zero.
+        $gpu = $null
+        try {
+            $engines = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -Filter "Name LIKE 'pid_$($proc.Id)_%'" -ErrorAction Stop | Where-Object { $_.Name.StartsWith("pid_$($proc.Id)_") })
+            if ($engines.Count) { $gpu = ($engines | Measure-Object UtilizationPercentage -Maximum).Maximum }
+        } catch { Write-Host 'GPU counters unavailable' }
         $row = [pscustomobject]@{
             Mode = $label
             Round = $iteration
             Bytes = $exe.Length
+            GPUpeakEngineSample = $gpu
             WorkingMiB = [math]::Round(($ws | Measure-Object -Average).Average, 3)
             PrivateMiB = [math]::Round(($private | Measure-Object -Average).Average, 3)
             CPUpercent = [math]::Round(100 * $delta / $elapsed / $cores, 4)
@@ -91,12 +100,19 @@ clipboard = false
 $latest = Read-LiteBuild 'candidate' $env:PIN_CURRENT
 $old = if (Test-Path 'previous/smooth.exe') { Read-LiteBuild 'previous' $env:PIN_PREVIOUS }
 Write-Host "Machine: $env:ImageOS $env:ImageVersion, logical processors=$cores, CPU=$env:PROCESSOR_IDENTIFIER"
+$transparency = Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name EnableTransparency -ErrorAction SilentlyContinue
+Write-Host "EnableTransparency=$transparency (unset means enabled)"
+if ($null -ne $transparency -and $transparency -eq 0) {
+    # Disposable runner only. SmoothLite respects this OS preference.
+    Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name EnableTransparency -Value 1
+}
+Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "GPU: $($_.Name)" }
 $rows = @()
 # Rotate the order to balance the cost of a cold first run.
 foreach ($round in 1..3) {
     foreach ($pos in 0..2) {
         switch (($round - 1 + $pos) % 3) {
-            0 { if ($old) { $rows += Measure-LiteIdle $old 'Previous' ($env:PREVIOUS_ENABLED -eq 'true') $round } }
+            0 { if ($old) { $rows += Measure-LiteIdle $old 'Previous' $false $round } }
             1 { $rows += Measure-LiteIdle $latest 'Current-off' $false $round }
             2 { $rows += Measure-LiteIdle $latest 'Current-on' $true $round }
         }
@@ -106,7 +122,7 @@ $rows | Export-Csv 'idle.csv' -NoTypeInformation
 $summary = @(
     '## SmoothLite x64 idle comparison'
     "$env:ImageOS / $cores logical CPUs. One monitor, trial mode, 10 s warm-up, 30 samples per run. Medians of three runs. CPU is per machine."
-    "Current run $env:CURRENT_RUN. Previous run $env:PREVIOUS_RUN. Previous buttons enabled: $env:PREVIOUS_ENABLED."
+    "Current run $env:CURRENT_RUN. Previous run $env:PREVIOUS_RUN. Date and power buttons enabled in all runs. Current-on enables Liquid Glass."
     ''
     '| Profile | EXE bytes | Working set MiB | Private committed MiB | CPU % |'
     '|---|---:|---:|---:|---:|'
